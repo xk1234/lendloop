@@ -1,0 +1,92 @@
+{
+  "id": "LendLoopRequest1",
+  "name": "LendLoop | Request notifications",
+  "nodes": [
+    {
+      "id": "webhook",
+      "name": "Request event",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        0,
+        0
+      ],
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "lendloop-request",
+        "responseMode": "lastNode",
+        "options": {}
+      },
+      "webhookId": "de93aca9-a725-47cc-ac70-df6bf66db2ff"
+    },
+    {
+      "id": "verify",
+      "name": "Verify event and sign receipt",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        240,
+        0
+      ],
+      "parameters": {
+        "jsCode": "\nconst crypto = require('crypto');\nfunction sign(operation, fields, key) {\n  if (!key) throw new Error('Missing n8n signing secret');\n  const timestamp = Date.now();\n  const payload = JSON.stringify({ operation, ...fields });\n  const signature = crypto.createHmac('sha256', key).update(timestamp + '.' + payload).digest('hex');\n  return { timestamp, payload, signature };\n}\n\nconst value = $input.first().json.body;\nif (!value || typeof value.payload !== 'string' || value.payload.length > 16384 ||\n    !Number.isSafeInteger(value.timestamp) || Math.abs(Date.now() - value.timestamp) > 300000 ||\n    typeof value.signature !== 'string' || !/^[a-f0-9]{64}$/.test(value.signature)) throw new Error('Invalid notification envelope');\nconst outbound = $env.N8N_OUTBOUND_SECRET;\nif (!outbound) throw new Error('Missing notification signing configuration');\nconst expected = crypto.createHmac('sha256', outbound).update(value.timestamp + '.' + value.payload).digest();\nif (!crypto.timingSafeEqual(expected, Buffer.from(value.signature, 'hex'))) throw new Error('Invalid notification signature');\nconst event = JSON.parse(value.payload);\nif (event.operation !== 'notify-request' || typeof event.eventId !== 'string' ||\n    typeof event.recipient !== 'string' || !['pending','approved','declined','cancelled','returned'].includes(event.status))\n  throw new Error('Invalid notification payload');\n// The signed write-back is the mock delivery log. It records at most one delivery per event.\nreturn [{ json: sign('request-ack', { eventId: event.eventId }, $env.N8N_INBOUND_SECRET) }];\n"
+      }
+    },
+    {
+      "id": "receipt",
+      "name": "Record mock notification",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        480,
+        0
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $env.CONVEX_SITE_URL.replace(/\\/$/, '') + '/automation/request-ack' }}",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ $json }}",
+        "options": {
+          "timeout": 8000
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 1200
+    }
+  ],
+  "connections": {
+    "Request event": {
+      "main": [
+        [
+          {
+            "node": "Verify event and sign receipt",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Verify event and sign receipt": {
+      "main": [
+        [
+          {
+            "node": "Record mock notification",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "timezone": "UTC",
+    "saveDataErrorExecution": "all",
+    "saveDataSuccessExecution": "none",
+    "saveManualExecutions": false,
+    "saveExecutionProgress": false
+  }
+}

@@ -1,0 +1,155 @@
+{
+  "id": "LendLoopOverdue1",
+  "name": "LendLoop | Overdue reminders",
+  "nodes": [
+    {
+      "id": "schedule",
+      "name": "Daily at 08:00 UTC",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        0,
+        0
+      ],
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "days",
+              "daysInterval": 1,
+              "triggerAtHour": 8,
+              "triggerAtMinute": 0
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "sign",
+      "name": "Sign overdue lookup",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        240,
+        0
+      ],
+      "parameters": {
+        "jsCode": "\nconst crypto = require('crypto');\nfunction sign(operation, fields, key) {\n  if (!key) throw new Error('Missing n8n signing secret');\n  const timestamp = Date.now();\n  const payload = JSON.stringify({ operation, ...fields });\n  const signature = crypto.createHmac('sha256', key).update(timestamp + '.' + payload).digest('hex');\n  return { timestamp, payload, signature };\n}\nreturn [{ json: sign('overdue', {}, $env.N8N_INBOUND_SECRET) }];"
+      }
+    },
+    {
+      "id": "fetch",
+      "name": "Fetch overdue loans",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        480,
+        0
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $env.CONVEX_SITE_URL.replace(/\\/$/, '') + '/automation/overdue' }}",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ $json }}",
+        "options": {
+          "timeout": 8000
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 1200
+    },
+    {
+      "id": "reminders",
+      "name": "Sign one reminder per loan",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        720,
+        0
+      ],
+      "parameters": {
+        "jsCode": "\nconst crypto = require('crypto');\nfunction sign(operation, fields, key) {\n  if (!key) throw new Error('Missing n8n signing secret');\n  const timestamp = Date.now();\n  const payload = JSON.stringify({ operation, ...fields });\n  const signature = crypto.createHmac('sha256', key).update(timestamp + '.' + payload).digest('hex');\n  return { timestamp, payload, signature };\n}\n\nconst rows = $input.first().json.loans;\nif (!Array.isArray(rows)) throw new Error('Invalid overdue response');\nreturn rows.map(({loanId, day}) => ({\n  json: sign('reminder-ack', { loanId, day }, $env.N8N_INBOUND_SECRET),\n}));\n"
+      }
+    },
+    {
+      "id": "writeback",
+      "name": "Record mock reminder",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        960,
+        0
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $env.CONVEX_SITE_URL.replace(/\\/$/, '') + '/automation/reminder-ack' }}",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ $json }}",
+        "options": {
+          "timeout": 8000
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 1200
+    }
+  ],
+  "connections": {
+    "Daily at 08:00 UTC": {
+      "main": [
+        [
+          {
+            "node": "Sign overdue lookup",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Sign overdue lookup": {
+      "main": [
+        [
+          {
+            "node": "Fetch overdue loans",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Fetch overdue loans": {
+      "main": [
+        [
+          {
+            "node": "Sign one reminder per loan",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Sign one reminder per loan": {
+      "main": [
+        [
+          {
+            "node": "Record mock reminder",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "timezone": "UTC",
+    "saveDataErrorExecution": "all",
+    "saveDataSuccessExecution": "none",
+    "saveManualExecutions": false,
+    "saveExecutionProgress": false
+  }
+}
