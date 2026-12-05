@@ -95,6 +95,17 @@
       "retryOnFail": true,
       "maxTries": 3,
       "waitBetweenTries": 1200
+    },
+    {
+      "id": "manual",
+      "name": "Run on demand",
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
+      "position": [
+        0,
+        180
+      ],
+      "parameters": {}
     }
   ],
   "connections": {
@@ -136,6 +147,17 @@
         [
           {
             "node": "Record mock reminder",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Run on demand": {
+      "main": [
+        [
+          {
+            "node": "Sign overdue lookup",
             "type": "main",
             "index": 0
           }

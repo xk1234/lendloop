@@ -14,7 +14,7 @@ Requirements are Node.js 24, npm, a Clerk development app, and n8n 2.49.8. Docke
    npm run dev
    ```
 
-3. Open the app and sign in to add a listing. Sign in with a second test account to request it. In the owner account, approve or decline the request. To test the admin view, set `ADMIN_SUBJECTS` on Convex to the relevant Clerk user ID. A comma-separated list is supported. Use UTC dates when testing availability.
+3. Open the app and sign in to add a listing. Sign in with a second test account to request it. In the owner account, approve or decline the request. To test the admin view, set `ADMIN_SUBJECTS` on Convex to the relevant Clerk user ID. A comma-separated list is supported. Use UTC dates when testing availability. Loan views show the latest notification outcome and reminder date.
 
 ### Run the workflows
 
@@ -28,7 +28,7 @@ Create two different random signing secrets, for example using `openssl rand -he
 | n8n | `CONVEX_SITE_URL` | Convex HTTP actions URL. The Compose variable `N8N_CONVEX_SITE_URL` defaults to `http://host.docker.internal:3211` on macOS. |
 | Convex | `CLERK_JWT_ISSUER_DOMAIN`, `ADMIN_SUBJECTS` | Clerk JWT verification and an optional administrator allowlist. |
 
-Start n8n with `docker compose --env-file .env.n8n up -d` and open `http://localhost:5678`. Import and publish [request notifications](n8n/request-notification.json) and [overdue reminders](n8n/overdue-reminders.json). Convex checks its notification outbox once per minute. The reminder workflow runs daily at 08:00 UTC. For a manual reminder test, execute the workflow in the editor with an approved loan whose end date has passed. Workflow success records can be checked in Convex's `events` and `reminders` tables. Failed runs appear in n8n Executions and notification failures also appear in Convex's logs and outbox.
+Start n8n with `docker compose --env-file .env.n8n up -d` and open `http://localhost:5678`. Import and publish [request notifications](n8n/request-notification.json) and [overdue reminders](n8n/overdue-reminders.json). Convex checks its notification outbox once per minute. The reminder workflow runs daily at 08:00 UTC. For a manual reminder test, start the editor’s **Run on demand** trigger with an approved loan whose end date has passed. Workflow success records can be checked in Convex's `events` and `reminders` tables. Failed runs appear in n8n Executions and notification failures also appear in Convex's logs and outbox.
 
 These exports use logged mock notifications, so a run sends no email or messages. HTTP steps retry transient failures. Convex records one delivery acknowledgement per event and one reminder per loan and UTC day. The request outbox retries independently with backoff and records terminal failure. Node code uses the built-in crypto module. The included local n8n is a dedicated, loopback-only instance with environment access enabled for node expressions.
 
@@ -52,3 +52,5 @@ npm test
 ```
 
 The tests exercise listing ownership, administrator boundaries, overlapping booking decisions, return, signed ingress, rejection of malformed or replay-window-invalid requests, payload minimization, and duplicate acknowledgements. They also execute the JavaScript exported inside both n8n workflows and send the resulting envelopes through Convex HTTP actions.
+
+The public board was checked in Chrome against the local Convex service. Both workflow exports ran in local n8n 2.49.8 against Convex, with a notification receipt and an overdue reminder recorded. The integrated Clerk sign-in and signed-in browser flow need a separate account-level check with the reviewer’s Clerk development app.

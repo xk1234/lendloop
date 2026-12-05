@@ -69,7 +69,10 @@ function ToolForm({ tool, save, close }: {
 function LoanList({ items, view, change }: { items: Loan[]; view: "incoming" | "outgoing" | "all"; change: (loan: Id<"loans">, to: Action) => void }) {
   if (!items.length) return <p className="empty">No loans in this view.</p>;
   return <ul className="loans">{items.map(loan => <li key={loan._id} className="card request">
-    <div><h3>{loan.toolName}</h3><p>{loan.start} to {loan.end} · <span className="status">{loan.status}</span></p></div>
+    <div><h3>{loan.toolName}</h3><p>{loan.start} to {loan.end} · <span className="status">{loan.status}</span></p>
+      {loan.notificationStatus && <p>Notification {loan.notificationStatus === "sent" ? "recorded" : loan.notificationStatus}</p>}
+      {loan.lastReminderAt && <p>Latest reminder recorded {new Date(loan.lastReminderAt).toISOString().slice(0, 10)} UTC</p>}
+    </div>
     <div className="actions">
       {view === "incoming" && loan.status === "pending" && <>
         <button onClick={() => change(loan._id, "approved")}>Approve</button>

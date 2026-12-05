@@ -66,9 +66,15 @@ export const dashboard = query({
     })));
     const outgoing = await ctx.db.query("loans").withIndex("by_borrower", q => q.eq("borrower", subject)).collect();
     const incoming = await ctx.db.query("loans").withIndex("by_owner", q => q.eq("owner", subject)).collect();
-    const shape = ({ _id, toolName, start, end, status }: Doc<"loans">) => ({ _id, toolName, start, end, status });
-    return { tools, outgoing: outgoing.map(shape), incoming: incoming.map(shape), admin,
-      allLoans: admin ? (await ctx.db.query("loans").collect()).map(shape) : [] };
+    const shape = async ({ _id, toolName, start, end, status }: Doc<"loans">) => {
+      const event = await ctx.db.query("events").withIndex("by_loan", q => q.eq("loan", _id)).order("desc").first();
+      const reminder = await ctx.db.query("reminders").withIndex("by_loan_day", q => q.eq("loan", _id)).order("desc").first();
+      return { _id, toolName, start, end, status, notificationStatus: event?.outcome ?? null,
+        lastReminderAt: reminder?.sentAt ?? null };
+    };
+    const allLoans = admin ? await ctx.db.query("loans").collect() : [];
+    return { tools, outgoing: await Promise.all(outgoing.map(shape)), incoming: await Promise.all(incoming.map(shape)),
+      admin, allLoans: await Promise.all(allLoans.map(shape)) };
   }
 });
 

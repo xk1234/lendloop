@@ -45,10 +45,16 @@ const post = (id, name, x, path) => ({
   }),
   retryOnFail: true, maxTries: 3, waitBetweenTries: 1200,
 });
-function exportFlow(file, name, nodes) {
+function exportFlow(file, name, nodes, manualTarget) {
   const connections = Object.fromEntries(nodes.slice(0, -1).map((current, index) => [
     current.name, { main: [[{ node: nodes[index+1].name, type: 'main', index: 0 }]] },
   ]));
+  if (manualTarget) {
+    const manual = node('manual', 'Run on demand', 'manualTrigger', 1, 0, {});
+    manual.position[1] = 180;
+    nodes.push(manual);
+    connections[manual.name] = { main: [[{ node: manualTarget, type: 'main', index: 0 }]] };
+  }
   writeFileSync(new URL('../n8n/' + file + '.json', import.meta.url), JSON.stringify({
     id: file === 'request-notification' ? 'LendLoopRequest1' : 'LendLoopOverdue1', name, nodes, connections, active: false,
     settings: { executionOrder: 'v1', timezone: 'UTC', saveDataErrorExecution: 'all',
@@ -70,4 +76,4 @@ exportFlow('overdue-reminders', 'LendLoop | Overdue reminders', [
   post('fetch', 'Fetch overdue loans', 480, 'overdue'),
   code('reminders', 'Sign one reminder per loan', 720, signReminders),
   post('writeback', 'Record mock reminder', 960, 'reminder-ack'),
-]);
+], 'Sign overdue lookup');
