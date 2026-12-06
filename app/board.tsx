@@ -2,7 +2,7 @@
 
 import { UserButton } from "@clerk/nextjs";
 import { Authenticated, useConvexAuth, useMutation, useQuery } from "convex/react";
-import { useState, type FormEvent } from "react";
+import { useId, useState, type FormEvent } from "react";
 import { api } from "../convex/_generated/api";
 import { categories } from "../convex/schema";
 import type { Id } from "../convex/_generated/dataModel";
@@ -47,6 +47,7 @@ function ToolForm({ tool, save, close }: {
   tool?: Tool; save: (values: {name: string; category: string; condition: string; description: string}) => Promise<boolean>; close: () => void;
 }) {
   const [busy, setBusy] = useState(false);
+  const categoryId = useId();
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const data = new FormData(event.currentTarget);
@@ -59,7 +60,10 @@ function ToolForm({ tool, save, close }: {
   return <form className="card form" onSubmit={submit}>
     <h3>{tool ? "Edit listing" : "List a tool"}</h3>
     <label>Name<input required name="name" maxLength={80} defaultValue={tool?.name} /></label>
-    <label>Category<select name="category" defaultValue={tool?.category}>{categories.map(category => <option key={category}>{category}</option>)}</select></label>
+    <div className="form-field">
+      <label htmlFor={categoryId}>Category</label>
+      <select id={categoryId} name="category" defaultValue={tool?.category}>{categories.map(category => <option key={category}>{category}</option>)}</select>
+    </div>
     <label>Condition<input required name="condition" maxLength={60} defaultValue={tool?.condition} /></label>
     <label className="wide">Description<textarea required name="description" maxLength={500} defaultValue={tool?.description} /></label>
     <div className="actions wide"><button disabled={busy} type="submit">{busy ? "Saving…" : "Save listing"}</button><button type="button" className="secondary" onClick={close}>Cancel</button></div>
@@ -112,6 +116,7 @@ function Dashboard() {
   const changeLoan = useMutation(api.board.changeLoan);
   const retryNotification = useMutation(api.board.retryNotification);
   const [view, setView] = useState("Browse tools");
+  const filterCategoryId = useId();
   const [category, setCategory] = useState("");
   const [editor, setEditor] = useState<Tool | "new" | null>(null);
   const [requestTool, setRequestTool] = useState<Id<"tools"> | null>(null);
@@ -142,7 +147,9 @@ function Dashboard() {
     {(view === "Browse tools" || view === "My listings") && <>
       <div className="section-head"><h2>{view}</h2>
         {view === "My listings" ? <button onClick={() => setEditor("new")}>List a tool</button>
-          : <label>Category<select value={category} onChange={event => setCategory(event.target.value)}><option value="">All categories</option>{categories.map(value => <option key={value}>{value}</option>)}</select></label>}
+          : <div className="form-field"><label htmlFor={filterCategoryId}>Category</label>
+            <select id={filterCategoryId} value={category} onChange={event => setCategory(event.target.value)}><option value="">All categories</option>{categories.map(value => <option key={value}>{value}</option>)}</select>
+          </div>}
       </div>
       {editor && <ToolForm key={editor === "new" ? "new" : editor._id} tool={editor === "new" ? undefined : editor} close={() => setEditor(null)}
         save={values => run(() => editor === "new" ? add(values) : update({ tool: editor._id, ...values }), "Listing saved.")}/>}
