@@ -67,10 +67,18 @@ export const dashboard = query({
     const outgoing = await ctx.db.query("loans").withIndex("by_borrower", q => q.eq("borrower", subject)).collect();
     const incoming = await ctx.db.query("loans").withIndex("by_owner", q => q.eq("owner", subject)).collect();
     const shape = async ({ _id, toolName, start, end, status }: Doc<"loans">) => {
-      const event = await ctx.db.query("events").withIndex("by_loan", q => q.eq("loan", _id)).order("desc").first();
-      const reminder = await ctx.db.query("reminders").withIndex("by_loan_day", q => q.eq("loan", _id)).order("desc").first();
-      return { _id, toolName, start, end, status, notificationStatus: event?.outcome ?? null,
-        lastReminderAt: reminder?.sentAt ?? null };
+      const [events, reminders] = await Promise.all([
+        ctx.db.query("events").withIndex("by_loan", q => q.eq("loan", _id)).order("desc").take(4),
+        ctx.db.query("reminders").withIndex("by_loan_day", q => q.eq("loan", _id)).order("desc").take(2),
+      ]);
+      const activity = [
+        ...events.map(event => ({ kind: "notification" as const, at: event.deliveredAt ?? event.requeuedAt ?? event._creationTime,
+          state: event.state, outcome: event.outcome })),
+        ...reminders.map(reminder => ({ kind: "reminder" as const, at: reminder.sentAt })),
+      ].sort((left, right) => right.at - left.at).slice(0, 5);
+      const latest = events[0];
+      return { _id, toolName, start, end, status, activity,
+        retryableEvent: admin && latest?.outcome === "failed" ? latest._id : null };
     };
     const allLoans = admin ? await ctx.db.query("loans").collect() : [];
     return { tools, outgoing: await Promise.all(outgoing.map(shape)), incoming: await Promise.all(incoming.map(shape)),
@@ -157,4 +165,19 @@ export const changeLoan = mutation({
     await ctx.db.patch(id, { status: to });
     await notify(ctx, id, to === "cancelled" ? loan.owner : loan.borrower, to);
   }
+});
+
+export const retryNotification = mutation({
+  args: { event: v.id("events") },
+  handler: async (ctx, { event: id }) => {
+    const { admin, subject } = await user(ctx);
+    if (!admin) throw new ConvexError("Administrator access required.");
+    const event = await ctx.db.get(id);
+    if (!event || event.outcome !== "failed") throw new ConvexError("Only failed notifications can be retried.");
+    const latest = await ctx.db.query("events").withIndex("by_loan", q => q.eq("loan", event.loan)).order("desc").first();
+    if (latest?._id !== id) throw new ConvexError("A newer loan notification already exists.");
+    const at = Date.now();
+    await ctx.db.patch(id, { outcome: "pending", nextAt: at, attemptBase: event.attempts,
+      error: undefined, requeuedAt: at, requeuedBy: subject });
+  },
 });

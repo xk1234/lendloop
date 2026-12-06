@@ -20,6 +20,8 @@ export default defineSchema({
     loan: v.id("loans"), recipient: v.string(), state: status, attempts: v.number(),
     nextAt: v.number(), outcome: v.union(v.literal("pending"), v.literal("sent"), v.literal("failed")),
     error: v.optional(v.string()),
+    attemptBase: v.optional(v.number()), requeuedAt: v.optional(v.number()),
+    requeuedBy: v.optional(v.string()), deliveredAt: v.optional(v.number()),
   }).index("by_outcome_next", ["outcome", "nextAt"]).index("by_loan", ["loan"]),
   reminders: defineTable({
     loan: v.id("loans"), day: v.string(), sentAt: v.number(),

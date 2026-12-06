@@ -66,12 +66,27 @@ function ToolForm({ tool, save, close }: {
   </form>;
 }
 
-function LoanList({ items, view, change }: { items: Loan[]; view: "incoming" | "outgoing" | "all"; change: (loan: Id<"loans">, to: Action) => void }) {
+const activityTime = new Intl.DateTimeFormat("en-GB", {
+  dateStyle: "medium", timeStyle: "short", timeZone: "UTC",
+});
+
+function LoanList({ items, view, change, retry }: {
+  items: Loan[];
+  view: "incoming" | "outgoing" | "all";
+  change: (loan: Id<"loans">, to: Action) => void;
+  retry: (event: Id<"events">) => void;
+}) {
   if (!items.length) return <p className="empty">No loans in this view.</p>;
   return <ul className="loans">{items.map(loan => <li key={loan._id} className="card request">
     <div><h3>{loan.toolName}</h3><p>{loan.start} to {loan.end} · <span className="status">{loan.status}</span></p>
-      {loan.notificationStatus && <p>Notification {loan.notificationStatus === "sent" ? "recorded" : loan.notificationStatus}</p>}
-      {loan.lastReminderAt && <p>Latest reminder recorded {new Date(loan.lastReminderAt).toISOString().slice(0, 10)} UTC</p>}
+      {loan.activity.length > 0 && <details className="activity">
+        <summary>Automation activity</summary>
+        <ol>{loan.activity.map((item, index) => <li key={`${item.kind}-${item.at}-${index}`}>
+          {item.kind === "reminder" ? "Overdue reminder recorded"
+            : `${item.state === "pending" ? "Request created" : `Request ${item.state}`} · ${item.outcome === "sent" ? "notification recorded" : item.outcome === "pending" ? "notification queued" : "notification failed"}`}
+          <time dateTime={new Date(item.at).toISOString()}>{activityTime.format(item.at)} UTC</time>
+        </li>)}</ol>
+      </details>}
     </div>
     <div className="actions">
       {view === "incoming" && loan.status === "pending" && <>
@@ -80,6 +95,9 @@ function LoanList({ items, view, change }: { items: Loan[]; view: "incoming" | "
       </>}
       {view === "incoming" && loan.status === "approved" && <button onClick={() => change(loan._id, "returned")}>Mark returned</button>}
       {view === "outgoing" && loan.status === "pending" && <button className="secondary" onClick={() => change(loan._id, "cancelled")}>Cancel request</button>}
+      {view === "all" && loan.retryableEvent && <button className="secondary" onClick={() => {
+        if (loan.retryableEvent) retry(loan.retryableEvent);
+      }}>Retry failed notification</button>}
     </div>
   </li>)}</ul>;
 }
@@ -92,6 +110,7 @@ function Dashboard() {
   const trust = useMutation(api.board.trustLender);
   const borrow = useMutation(api.board.borrow);
   const changeLoan = useMutation(api.board.changeLoan);
+  const retryNotification = useMutation(api.board.retryNotification);
   const [view, setView] = useState("Browse tools");
   const [category, setCategory] = useState("");
   const [editor, setEditor] = useState<Tool | "new" | null>(null);
@@ -152,6 +171,7 @@ function Dashboard() {
     </>}
     {[["My requests", "outgoing", data.outgoing], ["Incoming requests", "incoming", data.incoming], ["All loans", "all", data.allLoans]].map(([label, kind, loans]) =>
       view === label ? <div key={String(label)}><h2>{label as string}</h2><LoanList items={loans as Loan[]} view={kind as "outgoing" | "incoming" | "all"}
-        change={(loan, to) => void run(() => changeLoan({ loan, to }), "Request updated.")} /></div> : null)}
+        change={(loan, to) => void run(() => changeLoan({ loan, to }), "Request updated.")}
+        retry={event => void run(() => retryNotification({ event }), "Notification queued for retry.")} /></div> : null)}
   </section>;
 }

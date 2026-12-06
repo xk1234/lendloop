@@ -3,6 +3,8 @@ import { internal } from "./_generated/api";
 import { internalAction, internalMutation, internalQuery } from "./_generated/server";
 import { signed } from "./signing";
 
+const ATTEMPT_LIMIT = 5;
+
 export const claim = internalMutation({
   args: {},
   handler: async (ctx) => {
@@ -10,12 +12,12 @@ export const claim = internalMutation({
     const ready = await ctx.db.query("events").withIndex("by_outcome_next", q => q.eq("outcome", "pending").lte("nextAt", at)).take(20);
     const events = [];
     for (const event of ready) {
-      if (event.attempts >= 5) {
+      if (event.attempts - (event.attemptBase ?? 0) >= ATTEMPT_LIMIT) {
         await ctx.db.patch(event._id, { outcome: "failed", error: "Delivery retry limit reached." });
         continue;
       }
       const attempts = event.attempts + 1;
-      await ctx.db.patch(event._id, { attempts, nextAt: at + Math.min(60 * 60_000, (2 ** attempts) * 60_000) });
+      await ctx.db.patch(event._id, { attempts, nextAt: at + (2 ** (attempts - (event.attemptBase ?? 0))) * 60_000 });
       events.push({ id: event._id, recipient: event.recipient, status: event.state, attempts });
     }
     return events;
@@ -27,7 +29,7 @@ export const acknowledge = internalMutation({
   handler: async (ctx, { event }) => {
     const row = await ctx.db.get(event);
     if (!row) return { recorded: false };
-    if (row.outcome !== "sent") await ctx.db.patch(event, { outcome: "sent", error: undefined });
+    if (row.outcome !== "sent") await ctx.db.patch(event, { outcome: "sent", error: undefined, deliveredAt: Date.now() });
     return { recorded: true };
   }
 });
@@ -37,7 +39,7 @@ export const deliveryError = internalMutation({
   handler: async (ctx, { event, attempts }) => {
     const row = await ctx.db.get(event);
     if (row?.outcome === "pending" && row.attempts === attempts) {
-      await ctx.db.patch(event, { error: "Workflow delivery failed. Check n8n executions.", outcome: attempts >= 5 ? "failed" : "pending" });
+      await ctx.db.patch(event, { error: "Workflow delivery failed. Check n8n executions.", outcome: attempts - (row.attemptBase ?? 0) >= ATTEMPT_LIMIT ? "failed" : "pending" });
     }
   }
 });

@@ -2,6 +2,21 @@
 
 LendLoop is a neighborhood tool-lending board. Visitors see available tool names and categories. Signed-in neighbors can list tools, request date ranges, approve or decline requests for their own tools, and mark loans returned. An administrator can remove listings, inspect all loans, and mark lenders trusted.
 
+## Reviewer walkthrough
+
+1. Open the catalog while signed out. It shows tool names and categories only.
+2. Sign in with two development accounts. Add a listing as the lender, request it as the borrower and approve it as the lender. Overlapping approved bookings are rejected by Convex.
+3. Open **Automation activity** on the loan to see notifications and reminder receipts. As an administrator, open **All loans**. You can retry the latest failed notification. The recovery keeps the original event ID, so a lost response cannot create another delivery record. Once a newer status exists, the earlier event stays in the history and cannot be replayed.
+
+The outage case runs without credentials or a live n8n instance:
+
+```sh
+npm ci
+npm test -- -t 'notification outage and recovery'
+```
+
+The test drives five failed deliveries, checks the admin and borrower views, and then simulates a successful write-back whose response gets lost on the way back. A second test exercises competing workers and an attempt to replay an old loan status.
+
 ## Run locally
 
 Requirements are Node.js 24, npm, a Clerk development app, and n8n 2.49.8. Docker Compose is included for n8n. The Convex CLI can run an anonymous local backend.
@@ -14,7 +29,7 @@ Requirements are Node.js 24, npm, a Clerk development app, and n8n 2.49.8. Docke
    npm run dev
    ```
 
-3. Open the app and sign in to add a listing. Sign in with a second test account to request it. In the owner account, approve or decline the request. To test the admin view, set `ADMIN_SUBJECTS` on Convex to the relevant Clerk user ID. A comma-separated list is supported. Use UTC dates when testing availability. Loan views show the latest notification outcome and reminder date.
+3. Open the app and sign in to add a listing. Sign in with a second test account to request it. In the owner account, approve or decline the request. To test the admin view, set `ADMIN_SUBJECTS` on Convex to the relevant Clerk user ID. A comma-separated list is supported. Use UTC dates when testing availability. Loan views show recent notification outcomes and reminder receipts.
 
 ### Run the workflows
 
@@ -28,7 +43,7 @@ Create two different random signing secrets, for example using `openssl rand -he
 | n8n | `CONVEX_SITE_URL` | Convex HTTP actions URL. The Compose variable `N8N_CONVEX_SITE_URL` defaults to `http://host.docker.internal:3211` on macOS. |
 | Convex | `CLERK_JWT_ISSUER_DOMAIN`, `ADMIN_SUBJECTS` | Clerk JWT verification and an optional administrator allowlist. |
 
-Start n8n with `docker compose --env-file .env.n8n up -d` and open `http://localhost:5678`. Import and publish [request notifications](n8n/request-notification.json) and [overdue reminders](n8n/overdue-reminders.json). Convex checks its notification outbox once per minute. The reminder workflow runs daily at 08:00 UTC. For a manual reminder test, start the editor’s **Run on demand** trigger with an approved loan whose end date has passed. Workflow success records can be checked in Convex's `events` and `reminders` tables. Failed runs appear in n8n Executions and notification failures also appear in Convex's logs and outbox.
+Start n8n with `docker compose --env-file .env.n8n up -d` and open `http://localhost:5678`. Import and publish [request notifications](n8n/request-notification.json) and [overdue reminders](n8n/overdue-reminders.json). Convex checks its notification outbox once per minute. The reminder workflow runs daily at 08:00 UTC. For a manual reminder test, start the editor’s **Run on demand** trigger with an approved loan whose end date has passed. Workflow success records can be checked in Convex's `events` and `reminders` tables. Failed runs appear in n8n Executions and notification failures also appear in Convex's logs, the outbox and the loan activity. Admin retries are recorded with the actor, timestamp and lifetime attempt count.
 
 These exports use logged mock notifications, so a run sends no email or messages. HTTP steps retry transient failures. Convex records one delivery acknowledgement per event and one reminder per loan and UTC day. The request outbox retries independently with backoff and records terminal failure. Node code uses the built-in crypto module. The included local n8n is a dedicated, loopback-only instance with environment access enabled for node expressions.
 

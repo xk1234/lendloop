@@ -22,7 +22,10 @@ function board() {
   };
 }
 
-afterEach(() => vi.unstubAllEnvs());
+afterEach(() => {
+  vi.unstubAllEnvs();
+  vi.unstubAllGlobals();
+});
 
 describe("listing and loan access", () => {
   it("projects public listings to name and category and enforces ownership", async () => {
@@ -63,6 +66,80 @@ describe("listing and loan access", () => {
     expect(events.map(event => [event.state, event.recipient])).toEqual([
       ["pending","owner"], ["pending","owner"], ["approved","borrower"], ["returned","borrower"], ["declined","neighbor"],
     ]);
+  });
+});
+
+describe("notification outage and recovery", () => {
+  it("exhausts the retry budget, exposes the failure, and safely reuses the original event", async () => {
+    vi.stubEnv("ADMIN_SUBJECTS", "admin");
+    vi.stubEnv("N8N_INBOUND_SECRET", "inbound-test");
+    vi.stubEnv("N8N_OUTBOUND_SECRET", "outbound-test");
+    vi.stubEnv("N8N_REQUEST_WEBHOOK", "https://n8n.example/webhook/lendloop-request");
+    const { t, owner, borrower, neighbor, admin } = board();
+    const tool = await owner.mutation(api.board.addTool, drill);
+    const loan = await borrower.mutation(api.board.borrow, { tool, ...dates });
+    const event = await t.run(async ({ db }) => db.query("events").first());
+    if (!event) throw new Error("Missing initial notification");
+    const transport = vi.fn<typeof fetch>().mockResolvedValue(new Response(null, { status: 503 }));
+    vi.stubGlobal("fetch", transport);
+
+    for (let attempt = 1; attempt <= 5; attempt++) {
+      await t.action(internal.automation.dispatch, {});
+      const recorded = await t.run(async ({ db }) => db.get(event._id));
+      expect(recorded?.attempts).toBe(attempt);
+      expect(recorded?.outcome).toBe(attempt === 5 ? "failed" : "pending");
+      if (attempt < 5) {
+        expect(recorded && recorded.nextAt - Date.now()).toBeGreaterThan(60_000);
+        await t.run(async ({ db }) => db.patch(event._id, { nextAt: 0 }));
+      }
+    }
+    const [adminLoan] = (await admin.query(api.board.dashboard)).allLoans;
+    expect(adminLoan.retryableEvent).toBe(event._id);
+    expect(adminLoan.activity[0]).toMatchObject({ state: "pending", outcome: "failed" });
+    expect((await borrower.query(api.board.dashboard)).outgoing[0].retryableEvent).toBeNull();
+    expect((await neighbor.query(api.board.dashboard)).incoming).toEqual([]);
+    await expect(borrower.mutation(api.board.retryNotification, { event: event._id })).rejects.toThrow(/Administrator/);
+    await admin.mutation(api.board.retryNotification, { event: event._id });
+    await expect(admin.mutation(api.board.retryNotification, { event: event._id })).rejects.toThrow(/Only failed/);
+
+    const verify = exportedCode("request-notification", "Verify event and sign receipt");
+    transport.mockImplementation(async (_url, init) => {
+      const body = JSON.parse(String(init?.body));
+      expect(JSON.parse(body.payload)).toEqual({
+        operation: "notify-request", eventId: event._id, recipient: "owner", status: "pending",
+      });
+      const [{json: receipt}] = runCode(verify, { body });
+      const result = await t.fetch("/automation/request-ack", { method: "POST", body: JSON.stringify(receipt) });
+      expect(await result.json()).toEqual({ recorded: true });
+      // The receiver committed the acknowledgement, then the response went missing.
+      throw new Error("Simulated lost response");
+    });
+    await t.action(internal.automation.dispatch, {});
+    const [recovered] = await t.run(async ({ db }) => db.query("events").collect());
+    expect(recovered).toMatchObject({
+      _id: event._id, loan, attempts: 6, attemptBase: 5, outcome: "sent", requeuedBy: "admin",
+    });
+    expect(recovered.deliveredAt).toBeTypeOf("number");
+    expect((await admin.query(api.board.dashboard)).allLoans[0].retryableEvent).toBeNull();
+    expect(await t.mutation(internal.automation.claim, {})).toEqual([]);
+    expect(transport).toHaveBeenCalledTimes(6);
+  });
+
+  it("blocks an administrator from replaying stale loan status and claims an event once", async () => {
+    vi.stubEnv("ADMIN_SUBJECTS", "admin");
+    const { t, owner, borrower, admin } = board();
+    const tool = await owner.mutation(api.board.addTool, drill);
+    const loan = await borrower.mutation(api.board.borrow, { tool, ...dates });
+    const claimed = await Promise.all([t.mutation(internal.automation.claim, {}), t.mutation(internal.automation.claim, {})]);
+    const [event] = claimed.flat();
+    expect(claimed.flat()).toHaveLength(1);
+    await t.run(async ({ db }) => db.patch(event.id, { outcome: "failed" }));
+    await owner.mutation(api.board.changeLoan, { loan, to: "approved" });
+    await expect(admin.mutation(api.board.retryNotification, { event: event.id })).rejects.toThrow(/newer loan/);
+    const projected = (await admin.query(api.board.dashboard)).allLoans[0];
+    expect(projected.retryableEvent).toBeNull();
+    expect(projected.activity.map(item => "state" in item ? item.state : item.kind).sort()).toEqual(["approved", "pending"]);
+    expect(projected.activity[0]).not.toHaveProperty("recipient");
   });
 });
 
