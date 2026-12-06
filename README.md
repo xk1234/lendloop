@@ -69,3 +69,5 @@ npm test
 The tests exercise listing ownership, administrator boundaries, overlapping booking decisions, return, signed ingress, rejection of malformed or replay-window-invalid requests, payload minimization, and duplicate acknowledgements. They also execute the JavaScript exported inside both n8n workflows and send the resulting envelopes through Convex HTTP actions.
 
 The production Next.js build was verified in Chrome with three disposable Clerk development accounts and isolated browser sessions. The lender listed a tool, the borrower requested dates, and the lender approved and marked it returned. The borrower saw both updates live. The admin reviewed the loan activity, marked the lender trusted, and removed the listing. The signed-out catalog showed only the name and category. Both n8n workflow exports ran against local Convex, with a notification receipt and an overdue reminder recorded.
+
+In a separate recovery check, a browser admin requeued a synthetic failed notification. The local n8n workflow recorded delivery against that same Convex event ID, advancing the lifetime attempt count from five to six.
